@@ -3,3 +3,4 @@ out/
 done.txt
 __pycache__/
 run.log
+*.log
