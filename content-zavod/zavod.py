@@ -400,7 +400,7 @@ def fmt(t):
     return time.strftime("%H:%M:%S", time.gmtime(max(t, 0)))
 
 
-def process(ch, n, test, minutes=None, banner=None):
+def process(ch, n, test, minutes=None, banner=None, clips_only=False):
     done = set(DONE.read_text().split()) if DONE.exists() else set()
     if is_live(ch):
         return log(ch, "в эфире, пропускаю")
@@ -419,19 +419,22 @@ def process(ch, n, test, minutes=None, banner=None):
         return
     d = WORK / ch / vid
     d.mkdir(parents=True, exist_ok=True)
-    wav = get_audio(url, d, minutes)
-    if not wav:
-        return
-    log("  расшифровка (долго для длинных эфиров)...")
-    lang, segs = transcribe(wav, d)
-    loud = loudness(wav)
+    if clips_only:  # быстрый режим: без расшифровки всего эфира, только клипы зрителей
+        lang, segs, loud = "", [], []
+    else:
+        wav = get_audio(url, d, minutes)
+        if not wav:
+            return
+        log("  расшифровка (долго для длинных эфиров)...")
+        lang, segs = transcribe(wav, d)
+        loud = loudness(wav)
     cl = viewer_clips(ch, info)
     log(f"  клипов зрителей: {len(cl)}, сегментов речи: {len(segs)}")
 
     moments = [dict(kind="clip", offset=c["offset"], why=f"клип зрителей, {c['views']} просмотров", clip=c)
-               for c in cl[: max(n // 2, 1)]]
+               for c in cl[: (n if clips_only else max(n // 2, 1))]]
     cands = [c for c in candidates(segs, loud) if all(abs(c["start"] - m["offset"]) >= MIN_GAP for m in moments)]
-    for m in pick_moments(cands, n - len(moments)):
+    for m in ([] if clips_only else pick_moments(cands, n - len(moments))):
         moments.append(dict(kind="vod", offset=m["start"], end=m["end"], why=m["why"]))
     moments.sort(key=lambda m: m["offset"])
 
@@ -479,6 +482,7 @@ def main():
     ap.add_argument("-n", type=int, default=8, help="роликов с одного эфира (1-2 на час эфира для длинных)")
     ap.add_argument("--minutes", type=int, help="анализировать только первые N минут записи (для быстрого пробного прогона)")
     ap.add_argument("--banner", help="PNG-баннер рекламодателя: накладывается внизу каждого ролика")
+    ap.add_argument("--clips-only", action="store_true", help="быстро: только клипы зрителей, без расшифровки всего эфира")
     ap.add_argument("--test", action="store_true", help="не писать в done.txt")
     a = ap.parse_args()
     check_tools()
@@ -491,7 +495,7 @@ def main():
     try:
         for ch in chans:
             try:
-                process(ch.lower(), a.n, a.test, a.minutes, a.banner)
+                process(ch.lower(), a.n, a.test, a.minutes, a.banner, a.clips_only)
             except Exception as e:  # один канал не должен ронять остальные
                 log(ch, "ошибка:", repr(e))
     finally:
