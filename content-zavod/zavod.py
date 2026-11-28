@@ -133,7 +133,9 @@ def transcribe(wav, d):
         if whisper_kind() == "faster":
             from faster_whisper import WhisperModel
             model = WhisperModel(os.environ.get("WHISPER_MODEL_NAME", "small"), device="cpu", compute_type="int8")
-            it, ginfo = model.transcribe(str(wav), vad_filter=True, condition_on_previous_text=False)
+            import numpy as np
+            pcm = np.fromfile(wav, dtype=np.int16, offset=44).astype(np.float32) / 32768.0  # wav 16 кГц моно
+            it, ginfo = model.transcribe(pcm, vad_filter=True, condition_on_previous_text=False)
             res = []
             for sg in it:
                 res.append(dict(start=sg.start, end=sg.end, text=sg.text.strip(), no_speech_prob=sg.no_speech_prob))
