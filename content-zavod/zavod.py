@@ -272,7 +272,7 @@ def download_slice(vod_url, start, end, dest, cache={}):
 
 
 def download_clip(url, dest):
-    r = run(["yt-dlp", "-f", "best", "-o", dest, "--no-warnings", "--force-overwrites", url])
+    r = run(["yt-dlp", "-f", "best[vcodec^=avc1]/best", "-o", dest, "--no-warnings", "--force-overwrites", url])
     return dest if r.returncode == 0 and Path(dest).exists() else None
 
 
@@ -359,7 +359,7 @@ def title_and_subs(segs, lang, why):
     prompt = (
         f"Смешной момент стрима. Почему смешно: {why}\nРасшифровка (индекс, текст), язык: {lang or 'неизвестен'}:\n"
         + "\n".join(f"{i}: {s['text']}" for i, s in enumerate(segs))
-        + "\n\nСделай: 1) title — заголовок до 6 слов, только то, что реально есть в моменте, без вранья и кликбейта; "
+        + "\n\nСделай: 1) title — законченный заголовок СТРОГО не длиннее 6 слов, только то, что реально есть в моменте, без вранья и кликбейта; "
         + ("2) subs — перевод каждой реплики на короткий разговорный русский, список строк той же длины и в том же порядке. "
            if need_tr else "2) subs — исправь опечатки в репликах, список строк той же длины. ")
         + 'Ответь ТОЛЬКО JSON: {"title":"...","subs":["..."]}')
@@ -416,9 +416,8 @@ def process(ch, n, test, minutes=None):
     outdir.mkdir(parents=True, exist_ok=True)
     layouts = json.loads(LAYOUT.read_text(encoding="utf-8")) if LAYOUT.exists() else {}
     rows = []
-    for m in moments:
-        k = len(rows) + 1
-        out = outdir / f"{k:02d}.mp4"
+    for k, m in enumerate(moments, 1):
+        out = outdir / f"{len(rows) + 1:02d}.mp4"
         log(f"  ролик {k}: {m['kind']} @ {fmt(m['offset'])}")
         if m["kind"] == "clip":
             src = download_clip(m["clip"]["url"], str(d / f"clip{k}.mp4"))
@@ -443,7 +442,7 @@ def process(ch, n, test, minutes=None):
         subs = [(s["start"], s["end"], t) for s, t in zip(msegs, subs_text)]
         lay = detect_webcam(ch, src, "1", layouts)
         if montage(src, ss, dur, out, lay, title, subs, d / f"tmp{k}"):
-            rows.append(f"## {k:02d}.mp4 — {title}\n- таймкод в записи: {fmt(m['offset'])}\n- длительность: {dur:.0f} с\n"
+            rows.append(f"## {out.name} — {title}\n- таймкод в записи: {fmt(m['offset'])}\n- длительность: {dur:.0f} с\n"
                         f"- почему смешно: {m['why']}\n")
     (outdir / "list.md").write_text(f"# {ch} · {url}\n\n" + "\n".join(rows), encoding="utf-8")
     log(f"  готово: {len(rows)} роликов -> {outdir}")
