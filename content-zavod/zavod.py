@@ -33,6 +33,11 @@ def run(cmd, **kw):
 
 # ---------- 1. инструменты ----------
 def whisper_kind():
+    try:
+        import faster_whisper  # noqa: F401
+        return "faster"
+    except ImportError:
+        pass
     if shutil.which("whisper"):
         return "openai"
     if shutil.which("whisper-cli") and os.environ.get("WHISPER_MODEL"):
@@ -125,7 +130,17 @@ def transcribe(wav, d):
     """-> (язык, [{start,end,text}])"""
     out = d / (wav.stem + ".json")
     if not out.exists():
-        if whisper_kind() == "openai":
+        if whisper_kind() == "faster":
+            from faster_whisper import WhisperModel
+            model = WhisperModel(os.environ.get("WHISPER_MODEL_NAME", "small"), device="cpu", compute_type="int8")
+            it, ginfo = model.transcribe(str(wav), vad_filter=True, condition_on_previous_text=False)
+            res = []
+            for sg in it:
+                res.append(dict(start=sg.start, end=sg.end, text=sg.text.strip(), no_speech_prob=sg.no_speech_prob))
+                if len(res) % 200 == 0:
+                    log(f"  расшифровано до {fmt(sg.end)} из {fmt(ginfo.duration)}")
+            out.write_text(json.dumps(dict(language=ginfo.language, segments=res), ensure_ascii=False), encoding="utf-8")
+        elif whisper_kind() == "openai":
             run(["whisper", wav, "--model", os.environ.get("WHISPER_MODEL_NAME", "base"), "--output_format", "json",
                  "--output_dir", d, "--condition_on_previous_text", "False", "--verbose", "False"])
         else:
