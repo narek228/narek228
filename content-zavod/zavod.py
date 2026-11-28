@@ -103,16 +103,20 @@ def latest_archive(ch):
 
 
 # ---------- 2-3. звук, расшифровка, громкость ----------
-def get_audio(url, d):
-    wav = d / "audio.wav"
+def get_audio(url, d, minutes=None):
+    wav = d / ("audio.wav" if not minutes else f"audio_{minutes}m.wav")
+    full = d / "audio.wav"
     if wav.exists():
         return wav
+    if minutes and full.exists():
+        run(["ffmpeg", "-y", "-i", full, "-t", minutes * 60, wav])
+        return wav if wav.exists() else None
     r = run(["yt-dlp", "-f", "Audio_Only/worstaudio", "-o", d / "audio.%(ext)s", "--no-warnings", url])
     src = next((p for p in d.glob("audio.*") if p.suffix != ".wav"), None)
     if r.returncode or not src:
         log("звук не скачался:", r.stderr.strip()[-300:])
         return None
-    run(["ffmpeg", "-y", "-i", src, "-ac", "1", "-ar", "16000", wav])
+    run(["ffmpeg", "-y", "-i", src, "-ac", "1", "-ar", "16000", *(["-t", minutes * 60] if minutes else []), wav])
     src.unlink()
     return wav if wav.exists() else None
 
@@ -373,7 +377,7 @@ def fmt(t):
     return time.strftime("%H:%M:%S", time.gmtime(max(t, 0)))
 
 
-def process(ch, n, test):
+def process(ch, n, test, minutes=None):
     done = set(DONE.read_text().split()) if DONE.exists() else set()
     if is_live(ch):
         return log(ch, "в эфире, пропускаю")
@@ -392,7 +396,7 @@ def process(ch, n, test):
         return
     d = WORK / ch / vid
     d.mkdir(parents=True, exist_ok=True)
-    wav = get_audio(url, d)
+    wav = get_audio(url, d, minutes)
     if not wav:
         return
     log("  расшифровка (долго для длинных эфиров)...")
@@ -451,6 +455,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--channel", help="только этот канал")
     ap.add_argument("-n", type=int, default=8, help="роликов с одного эфира (1-2 на час эфира для длинных)")
+    ap.add_argument("--minutes", type=int, help="анализировать только первые N минут записи (для быстрого пробного прогона)")
     ap.add_argument("--test", action="store_true", help="не писать в done.txt")
     a = ap.parse_args()
     check_tools()
@@ -463,7 +468,7 @@ def main():
     try:
         for ch in chans:
             try:
-                process(ch.lower(), a.n, a.test)
+                process(ch.lower(), a.n, a.test, a.minutes)
             except Exception as e:  # один канал не должен ронять остальные
                 log(ch, "ошибка:", repr(e))
     finally:
