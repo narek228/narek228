@@ -331,7 +331,7 @@ def wrap(text, width):
     return "\n".join(lines + ([cur] if cur else []))
 
 
-def montage(src, ss, dur, out, layout, title, subs, tmp):
+def montage(src, ss, dur, out, layout, title, subs, tmp, banner=None):
     """src с позиции ss, длительность dur -> 1080x1920/30fps. subs: [(начало, конец, текст)] от начала ролика."""
     tmp.mkdir(parents=True, exist_ok=True)
     font = next((f for f in FONTS if f.exists()), None)
@@ -360,8 +360,14 @@ def montage(src, ss, dur, out, layout, title, subs, tmp):
         f += (f";[{last}]drawtext=fontfile=font.ttf:textfile=s{i}.txt:fontsize=58:fontcolor=white:bordercolor=black:"
               f"borderw=5:x=(w-text_w)/2:y=1500:line_spacing=8:enable='between(t,{a:.2f},{b:.2f})'[s{i}]")
         last = f"s{i}"
+    extra = []
+    if banner:  # баннер рекламодателя: во всю ширину у нижнего края, поверх субтитров не заходит выше y=1500-?
+        shutil.copy(banner, tmp / "banner.png")
+        extra = ["-i", "banner.png"]
+        f += f";[1:v]scale={W}:-1[bn];[{last}][bn]overlay=0:H-h-30[ob]"
+        last = "ob"
     f += f";[{last}]fade=t=in:st=0:d=0.4,fade=t=out:st={dur - 0.4:.2f}:d=0.4[v]"
-    r = run(["ffmpeg", "-y", "-ss", f"{ss:.2f}", "-i", Path(src).resolve(), "-t", f"{dur:.2f}", "-filter_complex", f,
+    r = run(["ffmpeg", "-y", "-ss", f"{ss:.2f}", "-i", Path(src).resolve(), "-t", f"{dur:.2f}", *extra, "-filter_complex", f,
              "-map", "[v]", "-map", "0:a?", "-af", f"afade=t=in:st=0:d=0.3,afade=t=out:st={dur - 0.3:.2f}:d=0.3",
              "-r", "30", "-c:v", "libx264", "-preset", "medium", "-crf", "21", "-pix_fmt", "yuv420p", "-c:a", "aac",
              "-b:a", "160k", "-movflags", "+faststart", Path(out).resolve()], cwd=tmp)
@@ -394,7 +400,7 @@ def fmt(t):
     return time.strftime("%H:%M:%S", time.gmtime(max(t, 0)))
 
 
-def process(ch, n, test, minutes=None):
+def process(ch, n, test, minutes=None, banner=None):
     done = set(DONE.read_text().split()) if DONE.exists() else set()
     if is_live(ch):
         return log(ch, "в эфире, пропускаю")
@@ -458,7 +464,7 @@ def process(ch, n, test, minutes=None):
         title, subs_text = title_and_subs(msegs, lang_m, m["why"])
         subs = [(s["start"], s["end"], t) for s, t in zip(msegs, subs_text)]
         lay = detect_webcam(ch, src, "1", layouts)
-        if montage(src, ss, dur, out, lay, title, subs, d / f"tmp{k}"):
+        if montage(src, ss, dur, out, lay, title, subs, d / f"tmp{k}", banner):
             rows.append(f"## {out.name} — {title}\n- таймкод в записи: {fmt(m['offset'])}\n- длительность: {dur:.0f} с\n"
                         f"- почему смешно: {m['why']}\n")
     (outdir / "list.md").write_text(f"# {ch} · {url}\n\n" + "\n".join(rows), encoding="utf-8")
@@ -472,6 +478,7 @@ def main():
     ap.add_argument("--channel", help="только этот канал")
     ap.add_argument("-n", type=int, default=8, help="роликов с одного эфира (1-2 на час эфира для длинных)")
     ap.add_argument("--minutes", type=int, help="анализировать только первые N минут записи (для быстрого пробного прогона)")
+    ap.add_argument("--banner", help="PNG-баннер рекламодателя: накладывается внизу каждого ролика")
     ap.add_argument("--test", action="store_true", help="не писать в done.txt")
     a = ap.parse_args()
     check_tools()
@@ -484,7 +491,7 @@ def main():
     try:
         for ch in chans:
             try:
-                process(ch.lower(), a.n, a.test, a.minutes)
+                process(ch.lower(), a.n, a.test, a.minutes, a.banner)
             except Exception as e:  # один канал не должен ронять остальные
                 log(ch, "ошибка:", repr(e))
     finally:
